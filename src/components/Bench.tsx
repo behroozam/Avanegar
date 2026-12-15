@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { decodeTo16kMono } from "../audio/decode";
 import { wer } from "../lib/wer";
-import type { BackendConfig, WorkerRequest, WorkerResponse } from "../workers/protocol";
+import type { BackendConfig, ProfileId, WorkerRequest, WorkerResponse } from "../workers/protocol";
 
 interface Row {
   label: string;
@@ -13,12 +13,13 @@ export default function Bench() {
   const pending = useRef(new Map<number, (r: WorkerResponse) => void>());
   const nextId = useRef(1);
   const [log, setLog] = useState<string[]>([]);
-  const [ready, setReady] = useState<{ config: BackendConfig; loadMs: number; fallbackReason?: string } | null>(null);
+  const [ready, setReady] = useState<{ profile: ProfileId; config: BackendConfig; loadMs: number; fallbackReason?: string } | null>(null);
   const [progress, setProgress] = useState<Record<string, { loaded: number; total: number }>>({});
   const [text, setText] = useState("");
   const [reference, setReference] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [force, setForce] = useState<string>("auto");
+  const [profile, setProfile] = useState<ProfileId>("large");
   const [wordTs, setWordTs] = useState(false);
   const [words, setWords] = useState("");
   const [history, setHistory] = useState<string[]>([]);
@@ -33,7 +34,7 @@ export default function Bench() {
       const m = ev.data;
       if (m.type === "progress") setProgress((p) => ({ ...p, [m.file]: { loaded: m.loaded, total: m.total } }));
       else if (m.type === "status") addLog(m.message);
-      else if (m.type === "ready") setReady({ config: m.config, loadMs: m.loadMs, fallbackReason: m.fallbackReason });
+      else if (m.type === "ready") setReady({ profile: m.profile, config: m.config, loadMs: m.loadMs, fallbackReason: m.fallbackReason });
       else if (m.type === "error") {
         addLog(`ERROR(${m.kind}): ${m.message}`);
         if (m.id !== undefined) pending.current.get(m.id)?.(m);
@@ -51,7 +52,7 @@ export default function Bench() {
         : force === "wasm"
           ? { device: "wasm", dtype: "q8" }
           : { device: "webgpu", dtype: force as "q4f16" | "q4" };
-    send({ type: "load", force: forced });
+    send({ type: "load", profile, force: forced });
   };
 
   const transcribe = (a: Float32Array) =>
@@ -95,6 +96,10 @@ export default function Bench() {
     <div dir="ltr" style={{ fontFamily: "monospace", padding: 16, maxWidth: 900 }}>
       <h2>Model validation / benchmark</h2>
       <p>
+        <select value={profile} onChange={(e) => setProfile(e.target.value as ProfileId)}>
+          <option value="large">large</option>
+          <option value="lite">lite</option>
+        </select>{" "}
         <select value={force} onChange={(e) => setForce(e.target.value)}>
           <option value="auto">auto</option>
           <option value="q4f16">webgpu q4f16</option>
@@ -103,7 +108,7 @@ export default function Bench() {
         </select>{" "}
         <button onClick={load}>Load model</button>{" "}
         {totalSize > 0 && `${(totalLoaded / 1e6).toFixed(0)} / ${(totalSize / 1e6).toFixed(0)} MB`}
-        {ready && ` — ready: ${ready.config.device}/${ready.config.dtype} (${(ready.loadMs / 1000).toFixed(1)} s)`}
+        {ready && ` — ready: ${ready.profile} ${ready.config.device}/${ready.config.dtype} (${(ready.loadMs / 1000).toFixed(1)} s)`}
         {ready?.fallbackReason && ` fallback: ${ready.fallbackReason}`}
       </p>
       <p>

@@ -16,8 +16,14 @@ async function dir(): Promise<FileSystemDirectoryHandle> {
   return root.getDirectoryHandle(DIR, { create: true });
 }
 
+/** Safari has `getDirectory` but no `createWritable`, so OPFS is only usable when both exist. */
 export function opfsAvailable(): boolean {
-  return typeof navigator !== "undefined" && !!navigator.storage?.getDirectory;
+  return (
+    typeof navigator !== "undefined" &&
+    !!navigator.storage?.getDirectory &&
+    typeof FileSystemFileHandle !== "undefined" &&
+    "createWritable" in FileSystemFileHandle.prototype
+  );
 }
 
 export const opfsCache = {
@@ -41,3 +47,48 @@ export const opfsCache = {
     else await writable.close();
   },
 };
+
+export interface ModelCache {
+  match(req: Request | string): Promise<Response | undefined>;
+  put(req: Request | string, res: Response): Promise<void>;
+}
+
+const CACHE_NAME = "avanegar-models";
+
+/** Cache API store; fine for the lightweight profile's files (each below about 80 MB). */
+export function cacheApiStore(storage: CacheStorage): ModelCache {
+  return {
+    async match(req) {
+      try {
+        return await (await storage.open(CACHE_NAME)).match(req);
+      } catch {
+        return undefined;
+      }
+    },
+    async put(req, res) {
+      await (await storage.open(CACHE_NAME)).put(req, res);
+    },
+  };
+}
+
+/**
+ * Picks OPFS when it can write large files, otherwise the Cache API, otherwise no cache.
+ * Write failures never break loading; they are reported once through `onWriteFail`.
+ */
+export function selectCache(
+  caps: { opfs: boolean; cacheStorage?: CacheStorage },
+  onWriteFail: () => void,
+): ModelCache | null {
+  const store: ModelCache | null = caps.opfs ? opfsCache : caps.cacheStorage ? cacheApiStore(caps.cacheStorage) : null;
+  if (!store) return null;
+  return {
+    match: (req) => store.match(req),
+    async put(req, res) {
+      try {
+        await store.put(req, res);
+      } catch {
+        onWriteFail();
+      }
+    },
+  };
+}
