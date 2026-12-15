@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState } from "react";
+import { decodeTo16kMono } from "../audio/decode";
+import { splitAtSilence } from "../audio/split";
+import type { Transcription } from "../hooks/useWhisper";
+import { buildCues, offsetWords, toSrt, toVtt, type Cue } from "../lib/srt";
+import type { WordChunk } from "../workers/protocol";
+import SubtitledVideo from "./SubtitledVideo";
+import { Rosette } from "./Persepolis";
+
+interface Props {
+  ready: boolean;
+  transcribeWords: (audio: Float32Array, maxNewTokens?: number) => Promise<Transcription | null>;
+  onError: (m: string) => void;
+  /** A file handed over from the samples tab; processing starts as soon as the model is ready. */
+  incoming?: File | null;
+  onIncomingHandled?: () => void;
+}
+
+export default function VideoSubtitles({ ready, transcribeWords, onError, incoming, onIncomingHandled }: Props) {
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [cues, setCues] = useState<Cue[]>([]);
+  const cancel = useRef(false);
+
+  useEffect(() => {
+    if (!file) return;
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+
+  const pick = (f: File) => {
+    setFile(f);
+    setCues([]);
+  };
+
+  const generate = async (f: File | null = file) => {
+    if (!f) return;
+    cancel.current = false;
+    setBusy(true);
+    setCues([]);
+    try {
+      setProgress("در حال استخراج صدا از ویدیو…");
+      const pcm = await decodeTo16kMono(f);
+      const parts = splitAtSilence(pcm);
+      const words: WordChunk[] = [];
+      let offset = 0;
+      for (let i = 0; i < parts.length; i++) {
+        if (cancel.current) break;
+        setProgress(`در حال تشخیص گفتار و زمان‌بندی… ${i + 1} از ${parts.length}`);
+        const len = parts[i].length / 16000;
+        const r = await transcribeWords(parts[i], 224);
+        if (r?.words) {
+          words.push(...offsetWords(r.words, offset, len));
+          setCues(buildCues(words));
+        }
+        offset += len;
+      }
+    } catch (e) {
+      onError(`ساخت زیرنویس ناموفق بود: ${(e as Error).message}. ممکن است قالب این فایل پشتیبانی نشود.`);
+    } finally {
+      setBusy(false);
+      setProgress("");
+    }
+  };
+
+  useEffect(() => {
+    if (incoming && ready && !busy) {
+      pick(incoming);
+      onIncomingHandled?.();
+      void generate(incoming);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incoming, ready]);
+
+  const download = (content: string, name: string, type: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + content], { type: `${type};charset=utf-8` }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const base = file?.name.replace(/\.[^.]+$/, "") ?? "subtitles";
+
+  return (
+    <section className="card video">
+      <input
+        ref={input}
+        type="file"
+        accept="video/*,audio/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) pick(f);
+          e.target.value = "";
+        }}
+      />
+      <div className="toolbar">
+        <h2><Rosette size={22} /> زیرنویس ویدیو</h2>
+        <div className="actions">
+          <button className="btn" onClick={() => input.current?.click()} disabled={busy}>انتخاب ویدیو</button>
+          <button className="btn primary" onClick={() => void generate()} disabled={!ready || !file || busy}>
+            ساخت زیرنویس
+          </button>
+          {busy && <button className="btn ghost" onClick={() => (cancel.current = true)}>توقف</button>}
+        </div>
+      </div>
+
+      {!file && <p className="hint">یک فایل ویدیویی انتخاب کنید تا با همان مدل، زیرنویس SRT با زمان‌بندی دقیق ساخته شود. همه‌چیز روی دستگاه شما انجام می‌شود.</p>}
+      {file && !ready && <p className="hint">ابتدا مدل را بارگذاری کنید.</p>}
+      {busy && <p className="hint">{progress}</p>}
+
+      {url && (
+        <SubtitledVideo
+          src={url}
+          cues={cues}
+          actions={
+            cues.length > 0 && (
+              <div className="actions" style={{ marginTop: 12 }}>
+                <button className="btn primary" onClick={() => download(toSrt(cues), `${base}.srt`, "application/x-subrip")}>
+                  دانلود SRT
+                </button>
+                <button className="btn" onClick={() => download(toVtt(cues), `${base}.vtt`, "text/vtt")}>دانلود VTT</button>
+                <span className="hint">{cues.length} زیرنویس</span>
+              </div>
+            )
+          }
+        />
+      )}
+    </section>
+  );
+}
