@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCues, offsetWords, parseSrt, formatTime, toSrt, toVtt } from "./srt";
+import { buildCues, estimateWords, offsetWords, parseSrt, formatTime, toSrt, toVtt } from "./srt";
 
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 
@@ -49,5 +49,25 @@ describe("srt", () => {
   it("attaches standalone punctuation to the previous word", () => {
     const cues = buildCues([w(" شبکه", 0, 0.5), w("،", 0.5, 0.55), w(" پردازنده", 0.6, 1.2)]);
     expect(cues[0].text).toBe("شبکه، پردازنده");
+  });
+});
+
+describe("estimateWords", () => {
+  it("keeps words ordered and inside the span", () => {
+    const words = estimateWords("سلام دنیا این یک آزمایش است", 1, 6);
+    expect(words.map((x) => x.text)).toEqual(["سلام", "دنیا", "این", "یک", "آزمایش", "است"]);
+    expect(words[0].start).toBeCloseTo(1);
+    expect(words[words.length - 1].end).toBeCloseTo(6);
+    words.slice(1).forEach((x, i) => expect(x.start).toBeCloseTo(words[i].end));
+  });
+  it("gives longer words more time and handles empty input", () => {
+    const [a, b] = estimateWords("الف بسیارطولانی", 0, 10);
+    expect(b.end - b.start).toBeGreaterThan(a.end - a.start);
+    expect(estimateWords("  ", 0, 5)).toEqual([]);
+  });
+  it("produces cues that stay within the chunk", () => {
+    const cues = buildCues(offsetWords(estimateWords("یک دو سه چهار پنج شش هفت هشت نه ده", 0.5, 9.5), 25, 10));
+    expect(cues[0].start).toBeGreaterThanOrEqual(25);
+    expect(cues[cues.length - 1].end).toBeLessThanOrEqual(25 + 10 + 0.8);
   });
 });

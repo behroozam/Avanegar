@@ -9,8 +9,10 @@ import Faq from "./components/Faq";
 import { Column, Frieze, PersepolisDefs, Rosette } from "./components/Persepolis";
 import VideoSubtitles from "./components/VideoSubtitles";
 import { LiveTranscriber } from "./audio/live";
-import { decodeTo16kMono } from "./audio/decode";
-import { splitAtSilence } from "./audio/split";
+import { decodeTo16kMono, MemoryLimitError } from "./audio/decode";
+import { splitRanges } from "./audio/split";
+import { checkFileLimits, limitsFor, MEMORY_MESSAGE, probeDuration } from "./lib/file-limits";
+import { keepScreenOn, watchPageHidden } from "./audio/lifecycle";
 import { MicError, startMicrophone, type Microphone } from "./audio/microphone";
 import { useWhisper } from "./hooks/useWhisper";
 import { normalizePersian } from "./lib/persian-normalizer";
@@ -20,7 +22,7 @@ const join = (a: string, b: string) => (!a || /\s$/.test(a) ? a + b : `${a} ${b}
 
 const micMessage = (e: unknown) => {
   if (e instanceof MicError) {
-    if (e.kind === "denied") return "دسترسی به میکروفون رد شد. از آیکون قفل کنار آدرس مرورگر، میکروفون را مجاز کنید و دوباره تلاش کنید.";
+    if (e.kind === "denied") return "دسترسی به میکروفون رد شد. از آیکون قفل کنار آدرس مرورگر، میکروفون را مجاز کنید و دوباره تلاش کنید. تبدیل فایل صوتی همچنان در دسترس است.";
     if (e.kind === "no-device") return "میکروفونی پیدا نشد. یک میکروفون وصل کنید و دوباره تلاش کنید.";
     if (e.kind === "unsupported") return "این مرورگر از میکروفون پشتیبانی نمی‌کند. از Chrome یا Edge استفاده کنید.";
   }
@@ -48,6 +50,8 @@ function Dashboard() {
   const mic = useRef<Microphone | null>(null);
   const live = useRef<LiveTranscriber | null>(null);
   const appended = useRef("");
+  const guards = useRef<(() => void)[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!recording) return;
@@ -59,6 +63,8 @@ function Dashboard() {
   const transcribe = w.transcribe;
 
   const stop = useCallback(async () => {
+    guards.current.forEach((off) => off());
+    guards.current = [];
     mic.current?.stop();
     mic.current = null;
     setRecording(false);
@@ -96,6 +102,17 @@ function Dashboard() {
         },
       );
       setRecording(true);
+      setNotice(null);
+      guards.current.push(
+        watchPageHidden(() => {
+          setNotice("ضبط متوقف شد چون صفحه به پس‌زمینه رفت. متن تا این لحظه حفظ شده است؛ برای ادامه دوباره ضبط را شروع کنید.");
+          void stop();
+        }),
+      );
+      void keepScreenOn().then((off) => {
+        if (mic.current) guards.current.push(off);
+        else off();
+      });
     } catch (e) {
       setError(micMessage(e));
     }
@@ -105,18 +122,23 @@ function Dashboard() {
     setError(null);
     setBusy(true);
     try {
+      setFileProgress("در حال بررسی فایل…");
+      const check = checkFileLimits(f.size, await probeDuration(f), limitsFor(w.touch, w.profile));
+      if (!check.ok) {
+        setError(check.message);
+        return;
+      }
       setFileProgress("در حال خواندن فایل…");
       const pcm = await decodeTo16kMono(f);
-      const parts = splitAtSilence(pcm);
-      const total = parts.length;
+      const ranges = splitRanges(pcm);
+      const total = ranges.length;
       for (let i = 0; i < total; i++) {
         setFileProgress(`در حال تبدیل… ${i + 1} از ${total}`);
-        const part = parts[i];
-        const out = await transcribe(part, 224);
+        const out = await transcribe(pcm.slice(ranges[i][0], ranges[i][1]), 224);
         if (out) setText((t) => join(t, normalizePersian(out)));
       }
     } catch (e) {
-      setError(`فایل پردازش نشد: ${(e as Error).message}`);
+      setError(e instanceof MemoryLimitError ? MEMORY_MESSAGE : `فایل پردازش نشد: ${(e as Error).message}`);
     } finally {
       setBusy(false);
       setFileProgress("");
@@ -152,6 +174,13 @@ function Dashboard() {
         </div>
       )}
 
+      {notice && (
+        <div className="notice" role="status">
+          <span>{notice}</span>
+          <button onClick={() => setNotice(null)} aria-label="بستن">✕</button>
+        </div>
+      )}
+
       <nav className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "samples"} className={tab === "samples" ? "on" : ""} onClick={() => setTab("samples")}>
           نمونه‌ها
@@ -182,6 +211,7 @@ function Dashboard() {
         <VideoSubtitles
           ready={ready}
           transcribeWords={w.transcribeWords}
+          limits={limitsFor(w.touch, w.profile)}
           onError={setError}
           incoming={incomingVideo}
           onIncomingHandled={() => setIncomingVideo(null)}
@@ -218,7 +248,7 @@ function Dashboard() {
       <Faq />
 
       <Frieze rosettes />
-      <footer>مدل: whisper-large-v3-turbo-persian (CC-BY-4.0) · پردازش روی دستگاه شما انجام می‌شود</footer>
+      <footer>مدل‌ها: whisper-large-v3-turbo-persian (CC-BY-4.0) و whisper-base-persian (Apache-2.0) · پردازش روی دستگاه شما انجام می‌شود</footer>
     </main>
   );
 }

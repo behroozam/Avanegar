@@ -34,6 +34,7 @@ export default function Recorder({ ready, recording, seconds, speaking, lagging,
         <span dir="ltr" className="timer">{fmt(seconds)}</span>
       </div>
       {!ready && !recording && <p className="hint">ابتدا مدل را بارگذاری کنید.</p>}
+      {recording && <p className="hint">هنگام ضبط، صفحه را باز و صفحه‌نمایش را روشن نگه دارید.</p>}
       {lagging && <p className="hint warn">پردازش از گفتار عقب است؛ ممکن است متن با تأخیر بیاید.</p>}
     </div>
   );

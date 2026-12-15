@@ -97,6 +97,24 @@ export function offsetWords(words: WordChunk[], offset: number, chunkSec: number
     .map((w) => ({ text: w.text, start: clamp(w.start) + offset, end: clamp(w.end) + offset }));
 }
 
+/**
+ * For models that give no timestamps: spreads the words of `text` over [start, end] (seconds, chunk-relative)
+ * in proportion to their length, so every word stays inside the given span.
+ */
+export function estimateWords(text: string, start: number, end: number): WordChunk[] {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (!tokens.length || end <= start) return [];
+  const weights = tokens.map((t) => t.length + 1);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let t = start;
+  return tokens.map((token, i) => {
+    const d = ((end - start) * weights[i]) / total;
+    const w = { text: token, start: t, end: t + d };
+    t += d;
+    return w;
+  });
+}
+
 /** Parses SRT text into cues. */
 export function parseSrt(srt: string): Cue[] {
   const t = (s: string) => {

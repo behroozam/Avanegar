@@ -14,3 +14,15 @@ describe("splitAtSilence", () => {
     expect(parts.every((p) => p.length <= sr * 30)).toBe(true);
   });
 });
+
+describe("splitRanges", () => {
+  it("covers the audio contiguously and matches splitAtSilence", async () => {
+    const { splitRanges } = await import("./split");
+    const pcm = new Float32Array(16000 * 70).fill(0.2);
+    const ranges = splitRanges(pcm);
+    expect(ranges[0][0]).toBe(0);
+    expect(ranges[ranges.length - 1][1]).toBe(pcm.length);
+    ranges.slice(1).forEach(([a], i) => expect(a).toBe(ranges[i][1]));
+    expect(splitAtSilence(pcm).map((p) => p.length)).toEqual(ranges.map(([a, b]) => b - a));
+  });
+});
