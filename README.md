@@ -2,7 +2,22 @@
 
 Browser-based Persian (Farsi) speech-to-text. Recognition runs 100% locally in the browser (WebGPU, with a WASM/CPU fallback). There is no backend, and audio is never uploaded.
 
-Model: [`mehrshadjavid/whisper-large-v3-turbo-persian-ONNX`](https://huggingface.co/mehrshadjavid/whisper-large-v3-turbo-persian-ONNX), an ONNX build of [`givia/whisper-large-v3-turbo-persian`](https://huggingface.co/givia/whisper-large-v3-turbo-persian) (CC-BY-4.0).
+Two model profiles are available (chosen automatically, switchable in the UI):
+
+| Profile | Model | Download | Best for |
+| --- | --- | --- | --- |
+| Large | [`mehrshadjavid/whisper-large-v3-turbo-persian-ONNX`](https://huggingface.co/mehrshadjavid/whisper-large-v3-turbo-persian-ONNX), an ONNX build of [`givia/whisper-large-v3-turbo-persian`](https://huggingface.co/givia/whisper-large-v3-turbo-persian) (CC-BY-4.0) | about 567 MB | Desktops with WebGPU; best accuracy |
+| Lite | [`armantee/whisper-base-persian-onnx`](https://huggingface.co/armantee/whisper-base-persian-onnx) (Whisper Base, Apache-2.0, int8) | about 110 MB | Phones, tablets, low-memory devices, browsers without WebGPU |
+
+## Phones and the lite profile
+
+- **Automatic choice.** The lite profile is selected on touch-primary devices (phones and tablets), on devices reporting 4 GB of memory or less, and on browsers without WebGPU. Everything else starts on the large profile. A choice you make in the UI is stored in `localStorage` and always wins.
+- **Quality trade-off.** On the bundled sample the lite profile has about 17% word error rate versus about 6% for the large profile, and runs on the CPU (WASM `q8`), about 11x faster than real time on a desktop CPU.
+- **Subtitle timing.** The lite model was exported without cross-attentions, so it returns no word timestamps. Subtitle times are estimated inside each 25-second chunk (silence trimmed, words spread by length), so cues can be off by a few seconds. The large profile keeps exact word timestamps.
+- **File limits** (to avoid running out of memory while decoding): on phones 30 minutes or 200 MB (large profile on a phone: 15 minutes or 150 MB); on desktops 90 minutes or 1 GB.
+- **Recording.** Keep the screen on and the page open. If the page goes to the background the recording stops cleanly and your text is kept. A screen wake lock is requested where supported.
+- **Mobile data.** On cellular, data-saver or slow connections the app asks before downloading the model.
+- **Caching.** Models are cached per profile in the browser (OPFS where it can write large files, otherwise the Cache API). Persistent storage is requested so the browser is less likely to evict them. If caching is impossible the model still loads, and the app says it will be downloaded again next time.
 
 ## What is this?
 
@@ -16,7 +31,7 @@ There is no server. The speech model is downloaded once from Hugging Face, cache
 
 ## How it works
 
-1. **Model loading.** A Web Worker ([whisper.worker.ts](src/workers/whisper.worker.ts)) loads the Persian Whisper model with [Transformers.js](https://github.com/huggingface/transformers.js) on top of ONNX Runtime Web. It picks the fastest backend available: WebGPU `q4f16`, WebGPU `q4`, or WASM/CPU `q8`. The model files are cached in the browser's private storage (OPFS) so later visits don't download them again. Running in a worker keeps the page responsive.
+1. **Model loading.** A Web Worker ([whisper.worker.ts](src/workers/whisper.worker.ts)) loads the Persian Whisper model with [Transformers.js](https://github.com/huggingface/transformers.js) on top of ONNX Runtime Web. It loads the selected profile and picks the fastest backend for it: the large profile uses WebGPU `q4f16`, WebGPU `q4`, or WASM/CPU `q8`; the lite profile uses WASM/CPU `q8`. The model files are cached in the browser's private storage (OPFS) so later visits don't download them again. Running in a worker keeps the page responsive.
 2. **Audio capture and decoding.** The microphone ([microphone.ts](src/audio/microphone.ts)) or an uploaded file ([decode.ts](src/audio/decode.ts)) is converted to 16 kHz mono audio, which is what Whisper expects.
 3. **Voice typing (pseudo-streaming).** Whisper is not a streaming model, so [live.ts](src/audio/live.ts) emulates streaming. A simple energy-based voice activity detector ([vad.ts](src/audio/vad.ts)) finds speech; short overlapping windows (about 4 s, 1 s overlap) are transcribed one at a time; and [merger.ts](src/lib/merger.ts) stitches the overlapping results into one text, separating stable text from the still-changing tail.
 4. **Video subtitles.** [split.ts](src/audio/split.ts) cuts the audio into chunks at silences. Each chunk is transcribed with word-level timestamps, and [srt.ts](src/lib/srt.ts) groups the words into subtitle cues and writes SRT/VTT.
@@ -38,6 +53,9 @@ Only for the first visit, to download the app and the model (about 567 MB for `q
 
 **Why is the first load slow?**
 The model is large. It is downloaded once and then served from the browser cache. If you clear site data, it will download again.
+
+**Does it work on phones?**
+Yes, with the lite profile (about 110 MB, selected automatically on phones and tablets). It is less accurate than the large profile and subtitle timing is approximate. See [Phones and the lite profile](#phones-and-the-lite-profile) for limits and tips.
 
 **Which browser should I use?**
 Desktop Chrome or Edge, ideally with WebGPU enabled (check `chrome://gpu`). Other browsers may work through the slower WASM path, but are not tested.
